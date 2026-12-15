@@ -8,6 +8,7 @@ const Sudoku = (() => {
     easy: { name: 'Лёгкий', clues: 40 },
     medium: { name: 'Средний', clues: 32 },
     hard: { name: 'Сложный', clues: 26 },
+    expert: { name: 'Эксперт', clues: 24 },
   };
 
   const rowOf = (i) => Math.floor(i / 9);
@@ -94,35 +95,80 @@ const Sudoku = (() => {
 
   const countSolutions = (puzzle, limit = 2) => search([...puzzle], limit);
 
-  // Решается ли поле простыми приёмами, без догадок:
-  // в клетке осталась одна цифра или цифре осталась одна клетка в группе.
-  function solvableBySingles(puzzle) {
+  // Решается ли поле логикой, без догадок. Простые приёмы: в клетке осталась
+  // одна цифра или цифре осталась одна клетка в группе.
+  // С pairs = true добавляются пары и пересечения строк с квадратами.
+  function solvableByLogic(puzzle, pairs = false) {
     const grid = [...puzzle];
+    const cand = grid.map((v, i) => (v ? 0 : candidates(grid, i)));
     let left = grid.filter((v) => !v).length;
+
+    const place = (i, bit) => {
+      grid[i] = digitOf(bit);
+      cand[i] = 0;
+      for (const p of PEERS[i]) cand[p] &= ~bit;
+      left--;
+    };
+
     while (left > 0) {
-      let placed = 0;
+      let changed = false;
       for (let i = 0; i < 81; i++) {
-        if (grid[i]) continue;
-        const mask = candidates(grid, i);
-        if (bitCount(mask) === 1) {
-          grid[i] = digitOf(mask);
-          placed++;
+        if (!grid[i] && bitCount(cand[i]) === 1) {
+          place(i, cand[i]);
+          changed = true;
         }
       }
       for (const unit of UNITS) {
-        for (let d = 1; d <= 9; d++) {
-          if (unit.some((i) => grid[i] === d)) continue;
-          const spots = unit.filter((i) => !grid[i] && candidates(grid, i) & (1 << (d - 1)));
+        for (let bit = 1; bit <= ALL; bit <<= 1) {
+          const spots = unit.filter((i) => cand[i] & bit);
           if (spots.length === 1) {
-            grid[spots[0]] = d;
-            placed++;
+            place(spots[0], bit);
+            changed = true;
           }
         }
       }
-      if (!placed) return false;
-      left -= placed;
+      if (!changed && pairs) changed = removeByPairs(cand);
+      if (!changed) return false;
     }
     return true;
+  }
+
+  // Вычёркивает варианты более сложными приёмами. Возвращает true, если что-то вычеркнул.
+  function removeByPairs(cand) {
+    let changed = false;
+    const keep = (i, mask) => {
+      if (cand[i] & ~mask) {
+        cand[i] &= mask;
+        changed = true;
+      }
+    };
+    for (const unit of UNITS) {
+      const spotsOf = [];
+      for (let bit = 1; bit <= ALL; bit <<= 1) {
+        const spots = unit.filter((i) => cand[i] & bit);
+        spotsOf.push({ bit, spots });
+        if (spots.length < 2) continue;
+        // Все места цифры лежат ещё и в другой группе: в остальной её части цифры нет.
+        for (const other of UNITS) {
+          if (other === unit || !spots.every((i) => other.includes(i))) continue;
+          for (const i of other) if (!spots.includes(i)) keep(i, ALL & ~bit);
+        }
+      }
+      // Две клетки с одной и той же парой цифр.
+      for (const a of unit) {
+        if (bitCount(cand[a]) !== 2) continue;
+        const b = unit.find((i) => i !== a && cand[i] === cand[a]);
+        if (b === undefined) continue;
+        for (const i of unit) if (i !== a && i !== b) keep(i, ALL & ~cand[a]);
+      }
+      // Две цифры, которым остались одни и те же две клетки.
+      for (const x of spotsOf) {
+        if (x.spots.length !== 2) continue;
+        const y = spotsOf.find((o) => o !== x && String(o.spots) === String(x.spots));
+        if (y) for (const i of x.spots) keep(i, x.bit | y.bit);
+      }
+    }
+    return changed;
   }
 
   // Берём готовое решение и убираем цифры по одной, пока поле остаётся честным.
@@ -139,25 +185,34 @@ const Sudoku = (() => {
     return { puzzle, left };
   }
 
-  // Лёгкий и средний всегда решаются простыми приёмами.
-  // Для сложного ищем поле, где простых приёмов не хватает, но решение одно.
+  // Подходит ли готовое поле уровню по сложности приёмов.
+  const FITS = {
+    easy: () => true,
+    medium: () => true,
+    // Простых приёмов мало, но с парами поле решается.
+    hard: (p) => !solvableByLogic(p) && solvableByLogic(p, true),
+    // Не хватает даже пар, хотя решение одно.
+    expert: (p) => !solvableByLogic(p, true),
+  };
+
   function generate(level) {
     const { clues } = LEVELS[level];
-    const hard = level === 'hard';
-    const isFair = hard ? (p) => countSolutions(p) === 1 : solvableBySingles;
+    const simple = level === 'easy' || level === 'medium';
+    const isFair = simple ? (p) => solvableByLogic(p) : (p) => countSolutions(p) === 1;
     let best = null;
-    for (let attempt = 0; attempt < 30; attempt++) {
+    for (let attempt = 0; attempt < 200; attempt++) {
       const solution = solve(Array(81).fill(0));
       const { puzzle, left } = dig(solution, clues, isFair);
-      if (!best || left < best.left) best = { puzzle, solution, left };
-      if (left <= clues && (!hard || !solvableBySingles(puzzle))) {
-        return { puzzle, solution };
-      }
+      const fits = FITS[level](puzzle);
+      if (fits && left <= clues) return { puzzle, solution };
+      // Запасной вариант: сначала важна сложность, потом число цифр.
+      const score = (fits ? 0 : 100) + left;
+      if (!best || score < best.score) best = { puzzle, solution, score };
     }
     return { puzzle: best.puzzle, solution: best.solution };
   }
 
-  return { LEVELS, UNITS, PEERS, rowOf, colOf, boxOf, solve, countSolutions, solvableBySingles, generate };
+  return { LEVELS, UNITS, PEERS, rowOf, colOf, boxOf, solve, candidates, countSolutions, solvableByLogic, generate };
 })();
 
 // Нужно только для тестов в Node.js, в браузере этой переменной нет.
