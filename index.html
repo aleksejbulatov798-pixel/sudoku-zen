@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Судоку</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="menu" class="screen">
+    <h1>Судоку</h1>
+    <button id="resume" class="resume" hidden>
+      <span>Продолжить</span>
+      <small id="resume-info"></small>
+    </button>
+    <h2>Новая игра</h2>
+    <div id="levels" class="levels"></div>
+  </main>
+
+  <main id="game" class="screen" hidden>
+    <header class="bar">
+      <button id="back" class="text-btn">Меню</button>
+      <span id="level-name"></span>
+      <span class="stats"><span id="mistakes"></span><time id="timer">0:00</time></span>
+    </header>
+    <div id="board" class="board"></div>
+    <div class="tools">
+      <button id="undo">Отменить</button>
+      <button id="erase">Стереть</button>
+      <button id="notes" aria-pressed="false">Заметки</button>
+    </div>
+    <div id="pad" class="pad"></div>
+  </main>
+
+  <dialog id="win">
+    <h2>Решено!</h2>
+    <p id="win-text"></p>
+    <button id="again" class="primary">Ещё одно поле</button>
+    <button id="to-menu" class="text-btn">В меню</button>
+  </dialog>
+
+  <script src="sudoku.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
